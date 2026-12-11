@@ -1,9 +1,14 @@
 <?php namespace Mmaaikel\HtmlQrcodeMaker\Qr;
 
-	use Throwable;
-	use Picqer;
-	use chillerlan;
-	
+	use chillerlan\QRCode\Common\EccLevel;
+	use chillerlan\QRCode\Data\QRMatrix;
+	use chillerlan\QRCode\Output\QRGdImagePNG;
+	use chillerlan\QRCode\Output\QRMarkupHTML;
+	use chillerlan\QRCode\Output\QRMarkupSVG;
+	use chillerlan\QRCode\QRCode;
+	use chillerlan\QRCode\QROptions;
+	use ReflectionClass;
+
 	class Qr {
 		
 		const BARCODE_GENERATE_TYPE_SVG = 'svg';
@@ -17,71 +22,71 @@
 			
 			switch( $type ) {
 				case self::BARCODE_GENERATE_TYPE_SVG:
-					$qr_output_type = chillerlan\QRCode\QRCode::OUTPUT_MARKUP_SVG;
+					$output_interface = QRMarkupSVG::class;
 					break;
 				
 				case self::BARCODE_GENERATE_TYPE_PNG:
-					$qr_output_type = chillerlan\QRCode\QRCode::OUTPUT_IMAGE_PNG;
+					$output_interface = QRGdImagePNG::class;
 					break;
 				
 				case self::BARCODE_GENERATE_TYPE_HTML:
 				default:
-					$qr_output_type = chillerlan\QRCode\QRCode::OUTPUT_MARKUP_HTML;
+					$type = self::BARCODE_GENERATE_TYPE_HTML;
+					$output_interface = QRMarkupHTML::class;
 			}
 			
-			switch( $style ) {
-				case 'dark':
-					$qr_primary = '#fff';
-					$qr_secondary = '#fff';
-					break;
-					
-				default:
-					$qr_primary = '#000';
-					$qr_secondary = '#fff';
-			}
+			$qr_options = [
+				'outputInterface' => $output_interface,
+				'eccLevel'        => EccLevel::L,
+				'scale'           => (int) $scale,
+				// SVG and PNG come back as a base64 data URI, HTML as markup
+				'outputBase64'    => $type !== self::BARCODE_GENERATE_TYPE_HTML,
+			];
 			
-			$qrCode = new chillerlan\QRCode\QRCode( new \chillerlan\QRCode\QROptions( [
-				'outputType'   	=> $qr_output_type,
-				'eccLevel'     	=> chillerlan\QRCode\QRCode::ECC_L,
-				'scale'        	=> $scale,
-				'textDark' 		=> $qr_primary,
-				'textLight'		=> $qr_secondary,
-				'markupDark' 	=> $qr_primary,
-				'markupLight'	=> $qr_secondary,
-			] ) );
-			
-			$generated_barcode = $qrCode->render( $code );
-			
-			// When HTML add the qrcode class
-			if( $type == self::BARCODE_GENERATE_TYPE_HTML )
+			// Dark style: white modules without a background, for use on dark surfaces
+			if( $style === 'dark' )
 			{
-				$generated_barcode = sprintf( '<div class="%s">%s</div>', 'qrcode', $generated_barcode );
+				$qr_options['drawLightModules'] = false;
+				$qr_options['moduleValues'] = self::dark_module_values( $type === self::BARCODE_GENERATE_TYPE_PNG ? [ 255, 255, 255 ] : '#fff' );
+				
+				if( $type === self::BARCODE_GENERATE_TYPE_PNG )
+				{
+					$qr_options['imageTransparent'] = true;
+				}
 			}
 			
+			$generated_barcode = ( new QRCode( new QROptions( $qr_options ) ) )->render( $code );
+			
+			// HTML output is already wrapped in <div class="qrcode">
 			return self::create_barcode_image_img( $generated_barcode, $type );
+		}
+		
+		// Colour every dark module type (data, finder, alignment, ...) the same
+		private static function dark_module_values( $color ) {
+			$values = [];
+			
+			foreach( ( new ReflectionClass( QRMatrix::class ) )->getConstants() as $name => $value )
+			{
+				if( str_starts_with( $name, 'M_' ) && str_ends_with( $name, '_DARK' ) && is_int( $value ) )
+				{
+					$values[ $value ] = $color;
+				}
+			}
+			
+			return $values;
 		}
 		
 		private static function create_barcode_image_img( $barcode, $type ) {
 			switch( true ) {
-				case self::string_starts_with( $barcode, 'data:' ):
+				case str_starts_with( $barcode, 'data:' ):
 					return sprintf('<img src="%s">', $barcode );
 				
-				case self::string_equals( $type, 'png' ):
-					$barcode_base64 = base64_encode( $barcode );
-					return sprintf('<img src="data:image/png;base64,%s">', $barcode_base64 );
+				case $type === self::BARCODE_GENERATE_TYPE_PNG:
+					return sprintf('<img src="data:image/png;base64,%s">', base64_encode( $barcode ) );
 				
 				default:
 					return $barcode;
 			}
-		}
-		
-		private static function string_equals( $value1, $value2 ) {
-			return $value1 == $value2;
-		}
-		
-		private static function string_starts_with( $haystack, $needle ) {
-			$length = strlen($needle);
-			return (substr($haystack, 0, $length) === $needle);
 		}
 		
 		private static function get( $array, $variable, $return_missing = false ) {
